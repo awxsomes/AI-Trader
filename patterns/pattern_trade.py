@@ -93,12 +93,38 @@ def keys():
     return os.environ.get(KEY_VAR), os.environ.get(SECRET_VAR)
 
 
+def _transient(e):
+    """Network hiccups worth retrying (not API refusals like 4xx errors)."""
+    text = f"{type(e).__name__} {e}"
+    return any(w in text for w in ("SSLError", "SSLEOFError", "ConnectionError",
+                                   "Max retries exceeded", "timed out", "Timeout",
+                                   "RemoteDisconnected", "Connection aborted"))
+
+
+def _with_retry(fn, tries=4):
+    def call(*a, **k):
+        for attempt in range(tries):
+            try:
+                return fn(*a, **k)
+            except Exception as e:
+                if not _transient(e) or attempt == tries - 1:
+                    raise
+                log(f"  network error ({type(e).__name__}); retry {attempt + 1} of {tries - 1}")
+                time.sleep(3 * (attempt + 1))
+    return call
+
+
 def connect():
     k, s = keys()
     if not k or not s:
         return None
     from alpaca.trading.client import TradingClient
-    return TradingClient(k, s, paper=True)                   # PAPER ONLY
+    client = TradingClient(k, s, paper=True)                 # PAPER ONLY
+    # reads and cancels are safe to repeat after a network error; order
+    # submission (post) is NOT retried, so an order can never be sent twice
+    client.get = _with_retry(client.get)
+    client.delete = _with_retry(client.delete)
+    return client
 
 
 def data_keys():
@@ -873,16 +899,29 @@ def main():
     else:
         client_for_run = client
     while True:
-        try:
-            run_session(args, client_for_run)
-        except KeyboardInterrupt:
-            raise
-        except SystemExit:
-            raise
-        except Exception as e:
-            log(f"*** session failed: {e!r} ***")
-            if not args.loop:
+        for attempt in range(3):
+            try:
+                run_session(args, client_for_run)
+                break
+            except KeyboardInterrupt:
                 raise
+            except SystemExit:
+                raise
+            except Exception as e:
+                log(f"*** session failed: {e!r} ***")
+                # still inside the window: start the session again. Symbols
+                # already held or with open orders are skipped, so nothing
+                # is bought twice.
+                now = pd.Timestamp.now(tz=NY)
+                if (attempt < 2 and client is not None
+                        and now.time() < (pd.Timestamp("09:30") + pd.Timedelta(
+                            minutes=args.window_minutes)).time()):
+                    log("  restarting the session in 30 s")
+                    time.sleep(30)
+                    continue
+                if not args.loop:
+                    raise
+                break
         if not args.loop:
             return
         nxt = pd.Timestamp(client.get_clock().next_open).tz_convert(NY)

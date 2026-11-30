@@ -51,7 +51,14 @@ can't crowd out the rare ones during the test).
    ```
    python patterns\pattern_trade.py            # today's setups only
    python patterns\pattern_trade.py --watch    # during 9:30-10:30: shows the orders it would send
+   python patterns\pattern_trade.py --replay   # after 10:46 ET: replays today's first hour
+   python patterns\pattern_trade.py --replay 2026-11-16   # any past trading day
    ```
+   `--replay` rebuilds the pattern scan as of the night before, steps
+   through that day's 9:30-10:30 minute bars with the live entry rules and
+   caps, and shows each order it would have sent and whether its stop or
+   target was hit by the close. It sends no orders and works with either
+   the pattern keys or your main `ALPACA_API_KEY` pair.
 5. Go live (paper): either leave it running,
    `python patterns\pattern_trade.py --execute --loop`,
    or schedule `patterns\run_patterns.bat` in Task Scheduler for weekdays at
