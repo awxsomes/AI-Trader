@@ -1,0 +1,55 @@
+{
+ "frozen_at": "2026-12-12 09:48:55.649921+00:00",
+ "config": "ef577bb767ff",
+ "rule": "highest net Sharpe on the development period",
+ "choice": {
+  "deep_momentum": {
+   "variant": "lstm_cost",
+   "overrides": {},
+   "development_sharpe_net": 0.34747506363084474,
+   "trial_sharpes": [
+    0.28614648302108653,
+    0.34747506363084474,
+    0.2889166839413316,
+    0.11639640684494625,
+    0.11530768398648206
+   ]
+  },
+  "intraday_momentum": {
+   "variant": "reg252_band",
+   "overrides": {
+    "rule": "regression",
+    "no_trade_band": true
+   },
+   "development_sharpe_net": 0.2798321982437891,
+   "trial_sharpes": [
+    -0.5192062634601585,
+    -0.6555627399964563,
+    0.2798321982437891,
+    -0.3103570563613866,
+    -1.4001733205312281,
+    -0.7501622199287933,
+    -1.2896613911834012,
+    -1.3330874361245497
+   ]
+  },
+  "statistical_arbitrage": {
+   "variant": "pca_2.0_open",
+   "overrides": {
+    "skip_open_minutes": 0
+   },
+   "development_sharpe_net": -0.6985673027103163,
+   "trial_sharpes": [
+    -0.9741128365470479,
+    -4.607782993554785,
+    -0.6985673027103163,
+    -2.082366273104107,
+    -3.7632269369352507,
+    -5.135001166503526
+   ]
+  }
+ },
+ "final_runs": [
+  "2026-12-12 09:50:16.225092+00:00"
+ ]
+}

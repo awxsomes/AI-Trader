@@ -19,3 +19,21 @@ keys*.txt
 patterns/logs/
 patterns/state/
 output/patterns/
+
+# --- research platform ---
+# runtime data, models, databases, logs
+/var/
+*.sqlite*
+*.ckpt
+.env.*
+!.env.example
+# private or bulky files inside the archive
+archive/**/live/logs*/
+archive/**/live/state/
+archive/**/patterns/logs/
+archive/**/patterns/state/
+archive/**/output/intraday/
+archive/**/*.parquet
+!archive/**/live/model_cnn_trans.pt
+# source papers stay local
+references/*.pdf

@@ -1,7 +1,15 @@
-﻿numpy
-pandas
-pyarrow
-matplotlib
-torch
-yfinance
-alpaca-py
+# Python 3.11. Versions are the ones the tests and research were run with.
+numpy==2.4.6
+pandas==3.0.3
+scipy==1.15.0
+pyarrow==25.0.0
+PyYAML==6.0.3
+python-dotenv==1.1.1
+requests==2.32.5
+yfinance==1.5.2
+matplotlib==3.11.1
+tzdata==2024.2
+torch==2.6.0          # CPU build is enough; for a GPU see pytorch.org
+# tests only
+pytest==9.1.1
+scikit-learn==1.9.0

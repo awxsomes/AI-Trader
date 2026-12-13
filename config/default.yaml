@@ -1,0 +1,118 @@
+# All settings for research, dry-run and paper modes.
+# Strategy "enabled" flags gate order submission. Every one ships as false, and
+# paper mode additionally needs an explicit command-line confirmation.
+
+paths: {var: var}
+
+data:
+  history_feed: sip        # consolidated tape; free plan serves it >15 min old
+  live_quote_feed: iex     # free plan real-time feed (single venue)
+  sip_delay_minutes: 16    # wait this long before a SIP bar is requestable
+  daily_start: "2005-01-01"
+  intraday_start: "2016-01-04"
+  statarb_start: "2019-01-02"
+
+periods:                   # common to all strategies
+  development: ["2019-07-01", "2023-12-31"]   # variant selection allowed here
+  final_test:  ["2024-01-01", "2026-12-11"]   # evaluated once, config frozen
+
+allocation: {deep_momentum: 0.333333, intraday_momentum: 0.333333, statistical_arbitrage: 0.333333}
+
+costs:                     # basis points of traded notional, one way
+  half_spread_bps: {default_etf: 1.5, default_stock: 2.0, SPY: 0.3, QQQ: 0.4, IWM: 0.5}
+  slippage_bps: {default_etf: 1.0, default_stock: 1.0, SPY: 0.5, QQQ: 0.5, IWM: 0.5}
+  sell_fee_bps: 0.3        # regulatory fees on sales, rounded up (assumption)
+  commission_bps: 0.0
+  borrow_annual: 0.005     # easy-to-borrow estimate (assumption)
+  use_measured_spreads: true
+
+risk:
+  strategy_gross: 1.0      # of that strategy's allocated equity
+  strategy_net: 1.0
+  portfolio_gross: 1.0     # of total allocated equity
+  portfolio_net: 1.0
+  position: {deep_momentum: 0.25, intraday_momentum: 1.0, statistical_arbitrage: 0.35}
+  max_order_notional: 100000
+  max_order_adv: 0.01      # fraction of 20-day average dollar volume
+  max_spread_bps: 25
+  max_quote_age_seconds: 30
+  daily_loss: 0.03         # of allocated equity; halts new risk for the session
+  drawdown: 0.20           # from peak; trips the persistent kill switch
+  max_consecutive_order_failures: 5
+  capital_cap: 100000      # total virtual capital never exceeds this
+
+deep_momentum:
+  enabled: false
+  source: yahoo            # daily adjusted research bars; live uses alpaca
+  universe: [SPY, QQQ, IWM, DIA, MDY, EFA, EEM, EWJ, EWG, EWU, EWZ, EWY, EWA, EWC,
+             FXI, XLE, XLF, XLK, XLV, XLY, XLP, XLI, XLU, XLB, IYR, TLT, IEF, SHY,
+             LQD, HYG, TIP, GLD, SLV, USO, DBC, DBA, FXE, FXY, UUP, EWH]
+  vol_target_asset: 0.15   # paper: sigma_tgt
+  vol_span: 60             # paper: ex-ante EWM span
+  return_horizons: [1, 21, 63, 126, 252]
+  macd_pairs: [[8, 24], [16, 48], [32, 96]]
+  winsor_halflife: 252
+  winsor_k: 5.0
+  gross_cap: 1.0
+  rebalance_band: 0.0025   # ignore weight changes smaller than this
+  entry_minutes_after_open: 5
+  model:
+    lookback: 63           # paper: trajectory length
+    hidden: 20
+    layers: 1
+    dropout: 0.3
+    lr: 0.003
+    max_grad_norm: 1.0
+    batch_windows: 32
+    epochs: 100            # paper
+    patience: 25           # paper
+    val_fraction: 0.10     # paper
+    seeds: [1, 2, 3]
+    cost_bps: 2.5          # used in the training loss of cost-aware variants
+    loss_aggregation: portfolio   # or pooled (the paper's eq. 16)
+  search: {hidden: [10, 20, 40], dropout: [0.1, 0.3, 0.5], lr: [0.001, 0.003, 0.01], trials: 8}
+  refits: ["2016-01-01", "2018-01-01", "2020-01-01", "2022-01-01", "2024-01-01", "2026-01-01"]
+  live_variant: lstm_cost
+
+intraday_momentum:
+  enabled: false
+  symbol: SPY
+  robustness_symbols: [QQQ, IWM]
+  lookback: 252
+  lookback_grid: [126, 252, 504]
+  rule: regression         # sign | regression | always_long
+  no_trade_band: false     # require |prediction| > estimated round-trip cost
+  allow_short: true        # false = explicitly labelled long/cash variant
+  vol_target: 0.10         # annualised, on the final half hour
+  max_weight: 1.0
+  exit_minutes_before_close: 2
+  trade_early_closes: false
+  volume_filter: false     # extension: trade only if relative volume >= 1
+  vol_filter: false        # extension: trade only if early vol >= its median
+
+statistical_arbitrage:
+  enabled: false
+  universe_size: 80
+  hedge_etfs: [SPY, QQQ, XLE, XLF, XLK, XLV, XLY, XLP, XLI, XLU]
+  factor_model: pca        # pca | pls
+  n_factors: 10
+  pls_components: 9        # course project
+  window_days: 100         # course project
+  pls_block: 10            # refit every 10 bars, course project
+  skip_open_minutes: 45    # labelled baseline: drop the first 45 minutes
+  ou_window_days: 20
+  max_half_life_days: 3.0
+  adf_tstat_max: -2.86     # 5% Dickey-Fuller critical value, with constant
+  center_mean: true        # Avellaneda-Lee eq. 22 cross-sectional centring
+  entry: 2.0
+  exit: 0.5
+  stop: 4.0
+  max_hold_days: 5
+  hedge_min_r2: 0.5        # reject when ETFs cannot replicate the factor basket
+  max_packages: 12
+  package_weight: 0.04     # stock leg, fraction of strategy equity
+  net_limit: 0.25
+  factor_exposure_limit: 0.15
+  overnight: hold          # hold | flatten
+  sizing: threshold        # threshold | optimal_control
+  control: {gamma: -4.0, horizon_days: 5.0, max_leverage: 1.0}
