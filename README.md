@@ -12,7 +12,7 @@ A research and paper-trading platform for three independent strategies on Alpaca
 - **Methods, settings, deviations from the papers, limitations:** [docs/METHODOLOGY.md](docs/METHODOLOGY.md)
 - **Old project:** [archive/](archive/), with a manifest of every moved file
 
-Only paper trading is supported. Live endpoints and live keys are refused. Every strategy ships disabled.
+Only paper trading is supported. Live endpoints and live keys are refused. Every strategy is disabled by default.
 
 ## Findings so far
 
@@ -107,8 +107,10 @@ Add `-Remove` to delete the tasks.
 
 ## Paper trading
 
-1. Set `enabled: true` for the strategies you want in `config/default.yaml`. This does not invalidate the research freeze.
-2. Switch the tasks to paper. From then on they place paper orders every trading day without asking:
+The default settings keep every strategy disabled. `config/paper.yaml` enables them; set any you don't want to `false`. This does
+not invalidate the research freeze.
+
+Switch the tasks to paper. From the next scheduled time they place paper orders every trading day without asking:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 -Mode paper
@@ -117,7 +119,7 @@ powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 -Mode paper
 Or run one strategy for one session by hand:
 
 ```powershell
-python -m qtp run --mode paper --strategies im --sessions 1 --confirm "SUBMIT PAPER ORDERS"
+python -m qtp --config config/paper.yaml run --mode paper --strategies im --sessions 1 --confirm "SUBMIT PAPER ORDERS"
 ```
 
 Paper mode refuses to start if an account holds any position or open order the platform did not create. Restarting is safe:

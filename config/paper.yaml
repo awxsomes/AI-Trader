@@ -1,0 +1,5 @@
+# Merged over default.yaml by the paper schedules (--config config/paper.yaml).
+# Set a strategy to false to stop it taking part in paper trading.
+deep_momentum: {enabled: true}
+intraday_momentum: {enabled: true}
+statistical_arbitrage: {enabled: true}

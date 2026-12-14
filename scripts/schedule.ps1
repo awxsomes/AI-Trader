@@ -3,7 +3,8 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1                 dry-run, sends no orders
 #   powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 -Mode paper     places paper orders automatically
 #   powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 -Remove         deletes the tasks
-# Paper mode also needs "enabled: true" for each strategy in config\default.yaml.
+# Paper mode uses config\paper.yaml, which enables the strategies. The first run is always
+# the next scheduled time, never the middle of a session.
 param([ValidateSet('dry-run', 'paper')][string]$Mode = 'dry-run', [switch]$Remove)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -20,10 +21,12 @@ foreach ($p in $plan) {
         "removed $($p.Name)"
         continue
     }
-    $arg = "-m qtp run --mode $Mode --strategies $($p.Id) --sessions 1"
-    if ($Mode -eq 'paper') { $arg += ' --confirm "SUBMIT PAPER ORDERS"' }
-    $action = New-ScheduledTaskAction -Execute $python -Argument $arg -WorkingDirectory $root
-    $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday -At $p.At
+    $arg = "run --mode $Mode --strategies $($p.Id) --sessions 1"
+    if ($Mode -eq 'paper') { $arg = "--config config\paper.yaml $arg --confirm `"SUBMIT PAPER ORDERS`"" }
+    $first = (Get-Date).Date + [TimeSpan]$p.At
+    if ($first -le (Get-Date)) { $first = $first.AddDays(1) }
+    $action = New-ScheduledTaskAction -Execute $python -Argument "-m qtp $arg" -WorkingDirectory $root
+    $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday -At $first
     # normal priority: the Windows default is low and made start-up take three minutes
     $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -WakeToRun `
         -StartWhenAvailable -Priority 4 -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Days 5)
