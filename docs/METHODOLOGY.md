@@ -14,14 +14,14 @@ method is profitable today.
 | Fills (backtest) | Opening price of the first bar starting at or after the decision, plus costs. |
 | Costs | Half the quoted spread (the larger of the configured and the recently measured value), slippage, sale fees, and borrow for shorts. |
 | Same logic | Backtest, dry-run and paper use the same strategy classes, sizing function and risk gate. |
-| Capital | One third each, in separate ledgers. Opposite orders are crossed internally and recorded. |
+| Capital | When running, each strategy has its own Alpaca paper account, ledger and process, and uses up to $100,000 of it. Nothing is netted between strategies. The combined research result assumes one third each. |
 
 ### Initial risk settings
 
 Per strategy: gross and net at most 1.0 of its equity; single position at most 25% (A), 100% (B), 35% (C, because of the
-shared hedge ETFs). An order is refused above $100,000, above 1% of average daily dollar volume, on a spread above 25 bps,
-or on a quote older than 30 seconds. A 3% daily loss stops new risk for the session. A 20% drawdown trips the persistent
-kill switch, as do five consecutive order failures. The kill switch stops **all** strategies.
+shared hedge ETFs). An order is refused above $200,000 (twice the starting capital, as in the backtests), above 1% of average daily dollar volume, on a spread above 25 bps,
+or on a quote older than 30 seconds. A 3% daily loss stops new risk for the session. A 20% drawdown trips that
+strategy's persistent kill switch, as do five consecutive order failures. The other strategies keep running. `stop` halts all of them.
 
 While the kill switch is active the platform may only reduce its own positions. Strategy exits continue. `stop` cancels
 platform orders only, and `stop --flatten` also closes platform positions. Positions from any other source block start-up

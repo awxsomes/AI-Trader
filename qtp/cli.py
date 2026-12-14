@@ -49,31 +49,51 @@ def _strategies(cfg, sids, costs):
     return cfg, out
 
 
-def kill_path(cfg):
-    return var_dir(cfg, "state") / "KILL"
+SHORT = {v: k for k, v in ALIAS.items()}
+
+
+def kill_path(cfg, sid=None, mode="paper"):
+    """Without a strategy: the file that stops all of them."""
+    name = "KILL" if sid is None else f"KILL_{SHORT[sid]}" + ("" if mode == "paper" else "_dryrun")
+    return var_dir(cfg, "state") / name
+
+
+def own_account(cfg, sid):
+    """Each strategy trades its own account with all of its capital. The order
+    limit scales with capital exactly as in the backtests; the gross limit of
+    1.0 still applies."""
+    r = cfg["risk"]
+    return {**cfg, "allocation": {**cfg["allocation"], sid: 1.0},
+            "risk": {**r, "max_order_notional": max(r["max_order_notional"], 2 * r["capital_cap"])}}
 
 
 def cmd_status(cfg, a):
     """Read-only account, clock, asset, position and data checks."""
     from qtp.execution.alpaca_api import PAPER_URL, AlpacaError, DataAPI, LiveTradingRefused, TradingAPI
     from qtp.risk.manager import KillSwitch
-    ks = KillSwitch(kill_path(cfg))
-    print("kill switch:", "ACTIVE " + ks.reason() if ks.active else "off")
+    for sid in (None, *STRATEGIES):
+        ks = KillSwitch(kill_path(cfg, sid))
+        if ks.active:
+            print(f"kill switch ACTIVE for {sid or 'all strategies'}: {ks.reason()}")
+    if not any(kill_path(cfg, x).exists() for x in (None, *STRATEGIES)):
+        print("kill switches: off")
     print("enabled for paper:", [s for s in STRATEGIES if cfg[s]["enabled"]] or "none")
-    try:
-        t = TradingAPI.from_env()
-        acc = t.account()
-        ids = "..." + acc["account_number"][-4:]
-        print(f"trading ({PAPER_URL}): {acc['status']} account {ids}, equity {float(acc['equity']):,.2f}, "
-              f"buying power {float(acc['buying_power']):,.2f}, shorting {acc.get('shorting_enabled')}")
-        print("  clock open:", t.clock()["is_open"], "| SPY shortable:", t.asset("SPY").get("shortable"))
-        pos, ords = t.positions(), t.orders("open")
-        print(f"  existing positions: {len(pos)}, open orders: {len(ords)}")
-        if pos or ords:
-            print("  these do not belong to this platform's ledgers unless it placed them; "
-                  "paper mode will refuse to start on any mismatch")
-    except (AlpacaError, LiveTradingRefused) as e:
-        print("trading connection NOT working:", e)
+    print(f"trading accounts ({PAPER_URL}):")
+    ids = {}
+    for sid in STRATEGIES:
+        try:
+            t = TradingAPI.from_env(sid)
+            acc = t.account()
+            pos, ords = t.positions(), t.orders("open")
+            print(f"  {sid}: {acc['status']} ...{acc['account_number'][-4:]}, equity {float(acc['equity']):,.2f}, "
+                  f"positions {len(pos)}, open orders {len(ords)}, shorting {acc.get('shorting_enabled')}")
+            if acc["account_number"] in ids:
+                print(f"    PROBLEM: the same account as {ids[acc['account_number']]}")
+            ids[acc["account_number"]] = sid
+            if (pos or ords) and not (var_dir(cfg, "state") / f"paper_{SHORT[sid]}.sqlite").exists():
+                print("    these were not opened by this platform; paper mode will refuse to start")
+        except (AlpacaError, LiveTradingRefused) as e:
+            print(f"  {sid}: NOT working: {e}")
     try:
         d = DataAPI.from_env()
         print("market data via", d.source)
@@ -133,14 +153,6 @@ def cmd_backtest(cfg, a):
 
 def cmd_run(cfg, a):
     from qtp.backtesting.costs import CostModel
-    from qtp.data.calendar import default_calendar
-    from qtp.execution.alpaca_api import DataAPI, TradingAPI
-    from qtp.execution.broker import AlpacaPaperBroker, SimBroker
-    from qtp.execution.executor import Executor
-    from qtp.execution.feeds import LiveFeed, ReplayFeed
-    from qtp.execution.runner import RealClock, Runner, SimClock
-    from qtp.risk.manager import KillSwitch, RiskManager
-    from qtp.storage.db import Store
     sids = _sids(a.strategies)
     costs = CostModel(cfg, _etfs(cfg))
     paper = a.mode == "paper"
@@ -152,30 +164,47 @@ def cmd_run(cfg, a):
             raise SystemExit(f"not enabled in config/default.yaml: {', '.join(off)}")
         if a.confirm != CONFIRM:
             raise SystemExit(f'paper mode needs: --confirm "{CONFIRM}"')
-    cfg, strategies = _strategies(cfg, sids, costs)
+    if len(sids) > 1 and not a.replay:
+        raise SystemExit("each strategy has its own account and runs in its own process; start them one at a time "
+                         "(--strategies dm, im or sa) or use scripts/schedule.ps1")
+    for sid in sids:
+        _run_one(cfg, sid, a, costs, paper)
+
+
+def _run_one(cfg, sid, a, costs, paper):
+    from qtp.data.calendar import default_calendar
+    from qtp.execution.alpaca_api import DataAPI, TradingAPI
+    from qtp.execution.broker import AlpacaPaperBroker, SimBroker
+    from qtp.execution.executor import Executor
+    from qtp.execution.feeds import LiveFeed, ReplayFeed
+    from qtp.execution.runner import RealClock, Runner, SimClock
+    from qtp.risk.manager import KillSwitch, RiskManager
+    from qtp.storage.db import Store
+    cfg, strategies = _strategies(own_account(cfg, sid), [sid], costs)
+    state, capital = var_dir(cfg, "state"), cfg["risk"]["capital_cap"]
     if a.replay:
         ss = default_calendar().between(a.replay, a.replay_end or a.replay)
         if not ss:
             raise SystemExit("no trading session in that range")
         clock = SimClock(ss[0].open - pd.Timedelta(minutes=10))
-        name = f"replay_{a.replay}_{a.replay_end or a.replay}"
-        (var_dir(cfg, "state") / f"{name}.sqlite").unlink(missing_ok=True)
-        store = Store(var_dir(cfg, "state") / f"{name}.sqlite", clock)
-        feed = ReplayFeed(cfg, sids, costs, clock)
-        broker = SimBroker(store, feed.quotes)
-        kill = KillSwitch(var_dir(cfg, "state") / f"{name}.KILL")
+        name = f"replay_{SHORT[sid]}_{a.replay}_{a.replay_end or a.replay}"
+        (state / f"{name}.sqlite").unlink(missing_ok=True)
+        store = Store(state / f"{name}.sqlite", clock)
+        feed = ReplayFeed(cfg, [sid], costs, clock)
+        broker = SimBroker(store, feed.quotes, capital)
+        kill = KillSwitch(state / f"{name}.KILL")
         kill.reset()
     else:
-        clock, name = RealClock(), a.mode.replace("-", "")
-        store = Store(var_dir(cfg, "state") / f"{name}.sqlite", clock)
-        uni = strategies["statistical_arbitrage"].stocks if "statistical_arbitrage" in sids else []
-        feed = LiveFeed(cfg, sids, DataAPI.from_env(), uni, clock)
-        broker = AlpacaPaperBroker(TradingAPI.from_env()) if paper else SimBroker(store, feed.quotes)
-        kill = KillSwitch(kill_path(cfg))
+        clock, name = RealClock(), f"{a.mode.replace('-', '')}_{SHORT[sid]}"
+        store = Store(state / f"{name}.sqlite", clock)
+        uni = strategies[sid].stocks if sid == "statistical_arbitrage" else []
+        feed = LiveFeed(cfg, [sid], DataAPI.from_env(sid), uni, clock)
+        broker = AlpacaPaperBroker(TradingAPI.from_env(sid)) if paper else SimBroker(store, feed.quotes, capital)
+        kill = KillSwitch(kill_path(cfg, sid, a.mode), kill_path(cfg))
     if kill.active:
         print("kill switch is active: only risk reduction will be allowed.", kill.reason())
     ex = Executor(cfg, broker, store, RiskManager(cfg, kill), costs, feed.quotes, feed.adv, clock, clock.sleep)
-    ex.start(sids)
+    ex.start([sid])
     r = Runner(strategies, feed, ex, clock)
     if a.replay:
         for s in ss:
@@ -190,6 +219,23 @@ def cmd_run(cfg, a):
 
 def cmd_stop(cfg, a):
     """Emergency stop: block new risk, cancel platform orders, optionally flatten."""
+    from qtp.risk.manager import KillSwitch
+    sids = _sids(a.strategies)
+    for p in [kill_path(cfg)] if a.strategies == "all" else [kill_path(cfg, s) for s in sids]:
+        KillSwitch(p).trip("manual stop")               # first, and needs no network
+    print(f"kill switch ACTIVE for {', '.join(sids)}; no new risk will be taken")
+    failed = []
+    for sid in sids:                                    # one account failing must not stop the others
+        try:
+            _stop_one(cfg, sid, a.flatten)
+        except Exception as e:
+            failed.append(sid)
+            print(f"{sid}: FAILED ({type(e).__name__}: {e}); check this account by hand", file=sys.stderr)
+    if failed:
+        raise RuntimeError(f"stop did not complete for {', '.join(failed)}")
+
+
+def _stop_one(cfg, sid, flatten):
     from qtp.backtesting.costs import CostModel
     from qtp.execution.alpaca_api import DataAPI, TradingAPI
     from qtp.execution.broker import AlpacaPaperBroker
@@ -199,30 +245,30 @@ def cmd_stop(cfg, a):
     from qtp.risk.manager import KillSwitch, RiskManager
     from qtp.storage.db import Store
     from qtp.strategies.base import Decision
-    ks = KillSwitch(kill_path(cfg))
-    ks.trip("manual stop")                              # first, and needs no network
-    print("kill switch ACTIVE; no new risk will be taken")
-    db = var_dir(cfg, "state") / "paper.sqlite"
+    db = var_dir(cfg, "state") / f"paper_{SHORT[sid]}.sqlite"
     if not db.exists():
-        print("no paper ledger exists, so there is nothing to cancel")
+        print(f"{sid}: no paper ledger exists, so there is nothing to cancel")
         return
-    store, clock = Store(db), RealClock()
-    feed = LiveFeed(cfg, [], DataAPI.from_env(), [], clock)
-    ex = Executor(cfg, AlpacaPaperBroker(TradingAPI.from_env()), store, RiskManager(cfg, ks),
+    cfg, store, clock = own_account(cfg, sid), Store(db), RealClock()
+    feed = LiveFeed(cfg, [], DataAPI.from_env(sid), [], clock)
+    ex = Executor(cfg, AlpacaPaperBroker(TradingAPI.from_env(sid)), store,
+                  RiskManager(cfg, KillSwitch(kill_path(cfg, sid), kill_path(cfg))),
                   CostModel(cfg, _etfs(cfg)), feed.quotes, clock=clock, sleep=clock.sleep)
-    print("cancelled", ex.cancel_platform_orders(), "platform orders")
-    if a.flatten:
-        ex.start(sorted(store.load_books()))
+    print(f"{sid}: cancelled {ex.cancel_platform_orders()} platform orders")
+    if flatten:
+        ex.start([sid])
         now = clock()
-        print(ex.execute(f"flatten|{now.isoformat()}", now.date(), {i: Decision([]) for i in ex.books}))
+        print(f"{sid}:", ex.execute(f"flatten|{now.isoformat()}", now.date(), {i: Decision([]) for i in ex.books}))
     else:
-        print("platform positions were left as they are; add --flatten to close them")
+        print(f"{sid}: platform positions were left as they are; add --flatten to close them")
 
 
 def cmd_reset_kill(cfg, a):
     from qtp.risk.manager import KillSwitch
-    KillSwitch(kill_path(cfg)).reset()
-    print("kill switch cleared")
+    for sid in (None, *STRATEGIES):
+        for mode in ("paper", "dry-run"):
+            KillSwitch(kill_path(cfg, sid, mode)).reset()
+    print("kill switches cleared")
 
 
 def main(argv=None) -> int:
@@ -256,6 +302,7 @@ def main(argv=None) -> int:
     q.add_argument("--confirm", default="")
     q.set_defaults(f=cmd_run)
     q = sp.add_parser("stop", help=cmd_stop.__doc__)
+    q.add_argument("--strategies", default="all")
     q.add_argument("--flatten", action="store_true", help="also close platform-managed positions")
     q.set_defaults(f=cmd_stop)
     sp.add_parser("reset-kill", help="clear the kill switch").set_defaults(f=cmd_reset_kill)

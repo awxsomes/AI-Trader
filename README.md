@@ -32,8 +32,8 @@ Python 3.11, from the project folder:
 pip install -r requirements.txt
 ```
 
-Copy `.env.example` to `.env` and fill in keys from a **new, empty Alpaca paper account** used by nothing else. Then check
-the connection, which only reads:
+Each strategy trades its own Alpaca paper account. Create three **new, empty** ones used by nothing else, copy `.env.example`
+to `.env`, and fill in the three key pairs. Then check the connections, which only reads:
 
 ```powershell
 python -m qtp status
@@ -82,41 +82,54 @@ python -m qtp backtest --strategy im --variant sign --start 2020-01-01 --end 202
 
 Dry-run is the default and has no way to send an order. It uses simulated fills at live quotes, less estimated costs.
 
-Replay past sessions from downloaded data, for one strategy or several:
+Replay past sessions from downloaded data:
 
 ```powershell
-python -m qtp run --strategies im --replay 2023-11-21 --replay-end 2023-11-27
+python -m qtp run --strategies all --replay 2023-11-21 --replay-end 2023-11-27
 ```
+
+Follow the market in real time, for one session. Each strategy runs in its own window:
 
 ```powershell
-python -m qtp run --strategies all --replay 2023-11-21
+python -m qtp run --strategies im --sessions 1
 ```
 
-Follow the market in real time, for one session:
+## Schedule it (Windows)
+
+Creates one weekday task per strategy, in dry-run. Deep momentum and statistical arbitrage start at 9:00 and intraday momentum
+at 15:00, Eastern time. The computer must be on, signed in and online:
 
 ```powershell
-python -m qtp run --strategies all --sessions 1
+powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1
 ```
+
+Add `-Remove` to delete the tasks.
 
 ## Paper trading
 
-1. Set `enabled: true` for the strategies you want in `config/default.yaml`. The `enabled` flags are not part of the frozen
-   fingerprint, so this does not invalidate the research.
-2. Start before the open, and leave the window running:
+1. Set `enabled: true` for the strategies you want in `config/default.yaml`. This does not invalidate the research freeze.
+2. Switch the tasks to paper. From then on they place paper orders every trading day without asking:
 
 ```powershell
-python -m qtp run --mode paper --strategies im --confirm "SUBMIT PAPER ORDERS"
+powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 -Mode paper
 ```
 
-Use `--strategies all` for all three. Paper mode refuses to start if the account holds any position or open order the
-platform did not create. Restarting is safe: orders are recovered by their IDs, and a decision is never repeated. Run only
-one copy at a time.
+Or run one strategy for one session by hand:
+
+```powershell
+python -m qtp run --mode paper --strategies im --sessions 1 --confirm "SUBMIT PAPER ORDERS"
+```
+
+Paper mode refuses to start if an account holds any position or open order the platform did not create. Restarting is safe:
+orders are recovered by their IDs, and a decision is never repeated. Run only one copy of each strategy at a time, on one
+computer.
 
 Strategy A needs a model trained for the current period. Add a date to `refits` and retrain about every two years.
 
 ## Emergency stop
 
-Blocks all new risk and cancels this platform's open orders. It never touches anything else in the account:
+Blocks all new risk and cancels this platform's open orders in all three accounts. Add `--strategies im` to stop only one.
+It never touches anything else in the accounts:
 
 ```powershell
 python -m qtp stop
@@ -148,6 +161,7 @@ python -m pytest -q
 config/       settings, exchange calendar, frozen research choice
 qtp/          data, strategies, portfolio, risk, execution, backtesting, analytics, storage
 tests/        automated tests on synthetic data and a mocked broker
+scripts/      Windows scheduling
 docs/         methodology
 reports/      research results
 references/   source papers (kept local, not in Git)

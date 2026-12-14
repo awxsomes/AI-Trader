@@ -6,9 +6,10 @@ models (an unknown exchange code once broke the typed client), reads retried,
 order submission never blindly retried.
 
 Two separate roles:
-  * TradingAPI  - account, positions, orders. Uses QTP_ALPACA_* or ALPACA_*.
-  * DataAPI     - read-only market data. Same keys, and as a last resort the
-    PATTERN_ALPACA_* pair, which is never accepted for trading here because
+  * TradingAPI  - account, positions, orders. Each strategy has its own account
+    and key pair (QTP_DM_*, QTP_IM_*, QTP_SA_*) and never falls back to another.
+  * DataAPI     - read-only market data. The strategy's own keys, else any other
+    working pair, and as a last resort the PATTERN_ALPACA_* pair, which is never accepted for trading here because
     that account belongs to another program.
 """
 from __future__ import annotations
@@ -21,9 +22,10 @@ import requests
 
 PAPER_URL = "https://paper-api.alpaca.markets"
 DATA_URL = "https://data.alpaca.markets"
-TRADING_PAIRS = [("QTP_ALPACA_API_KEY", "QTP_ALPACA_SECRET_KEY"),
-                 ("ALPACA_API_KEY", "ALPACA_SECRET_KEY")]
-DATA_PAIRS = TRADING_PAIRS + [("PATTERN_ALPACA_API_KEY", "PATTERN_ALPACA_SECRET_KEY")]
+STRATEGY_PAIRS = {s: (f"QTP_{a}_ALPACA_API_KEY", f"QTP_{a}_ALPACA_SECRET_KEY") for s, a in
+                  (("deep_momentum", "DM"), ("intraday_momentum", "IM"), ("statistical_arbitrage", "SA"))}
+DATA_PAIRS = [*STRATEGY_PAIRS.values(), ("QTP_ALPACA_API_KEY", "QTP_ALPACA_SECRET_KEY"),
+              ("ALPACA_API_KEY", "ALPACA_SECRET_KEY"), ("PATTERN_ALPACA_API_KEY", "PATTERN_ALPACA_SECRET_KEY")]
 
 
 class AlpacaError(RuntimeError):
@@ -126,14 +128,16 @@ class TradingAPI(_Rest):
         super().__init__(PAPER_URL, key, secret, **kw)
 
     @classmethod
-    def from_env(cls) -> "TradingAPI":
-        for names in TRADING_PAIRS:
-            p = _pair(names)
-            if p:
-                if p[0] == os.environ.get("PATTERN_ALPACA_API_KEY", "").strip():
-                    raise LiveTradingRefused("these keys belong to the archived pattern trader's account")
-                return cls(*p)
-        raise AlpacaError(None, "no trading keys: set QTP_ALPACA_API_KEY and QTP_ALPACA_SECRET_KEY")
+    def from_env(cls, strategy: str) -> "TradingAPI":
+        names = STRATEGY_PAIRS[strategy]
+        p = _pair(names)
+        if not p:
+            raise AlpacaError(None, f"no trading keys for {strategy}: set {names[0]} and {names[1]}")
+        if p[0] == os.environ.get("PATTERN_ALPACA_API_KEY", "").strip():
+            raise LiveTradingRefused("these keys belong to the archived pattern trader's account")
+        if any(p[0] == (_pair(o) or ("",))[0] for s, o in STRATEGY_PAIRS.items() if s != strategy):
+            raise LiveTradingRefused("two strategies have the same key; each needs its own account")
+        return cls(*p)
 
     def account(self): return self.call("GET", "/v2/account")
     def clock(self): return self.call("GET", "/v2/clock")
@@ -164,9 +168,9 @@ class DataAPI(_Rest):
         self.source = source
 
     @classmethod
-    def from_env(cls) -> "DataAPI":
-        tried = []
-        for names in DATA_PAIRS:
+    def from_env(cls, strategy: str | None = None) -> "DataAPI":
+        tried, own = [], STRATEGY_PAIRS.get(strategy)
+        for names in ([own] if own else []) + [x for x in DATA_PAIRS if x != own]:
             p = _pair(names)
             if not p:
                 continue

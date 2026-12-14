@@ -1,0 +1,33 @@
+# Creates one Windows scheduled task per strategy. Times are US Eastern, so the
+# computer's clock must be on Eastern time.
+#   powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1                 dry-run, sends no orders
+#   powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 -Mode paper     places paper orders automatically
+#   powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1 -Remove         deletes the tasks
+# Paper mode also needs "enabled: true" for each strategy in config\default.yaml.
+param([ValidateSet('dry-run', 'paper')][string]$Mode = 'dry-run', [switch]$Remove)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+if ((Get-TimeZone).Id -ne 'Eastern Standard Time') { throw 'Set Windows to Eastern time first, or the tasks start at the wrong hour.' }
+$python = (Get-Command python).Source
+$plan = @(
+    @{ Id = 'dm'; Name = 'QTP deep momentum';         At = '09:00' }   # trades at 9:35
+    @{ Id = 'sa'; Name = 'QTP statistical arbitrage'; At = '09:00' }   # trades 10:01 to 15:31
+    @{ Id = 'im'; Name = 'QTP intraday momentum';     At = '15:00' }   # trades at 15:30, flat by 15:58
+)
+foreach ($p in $plan) {
+    if ($Remove) {
+        Unregister-ScheduledTask -TaskName $p.Name -Confirm:$false -ErrorAction SilentlyContinue
+        "removed $($p.Name)"
+        continue
+    }
+    $arg = "-m qtp run --mode $Mode --strategies $($p.Id) --sessions 1"
+    if ($Mode -eq 'paper') { $arg += ' --confirm "SUBMIT PAPER ORDERS"' }
+    $action = New-ScheduledTaskAction -Execute $python -Argument $arg -WorkingDirectory $root
+    $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday, Tuesday, Wednesday, Thursday, Friday -At $p.At
+    # normal priority: the Windows default is low and made start-up take three minutes
+    $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -WakeToRun `
+        -StartWhenAvailable -Priority 4 -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Days 5)
+    Register-ScheduledTask -TaskName $p.Name -Action $action -Trigger $trigger -Settings $set -Force `
+        -Description "AI-Trader, mode: $Mode" | Out-Null
+    "$($p.Name): weekdays at $($p.At), $Mode"
+}

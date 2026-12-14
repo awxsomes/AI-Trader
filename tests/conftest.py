@@ -17,7 +17,9 @@ def no_network(monkeypatch):
         raise AssertionError("network access attempted in a test")
     monkeypatch.setattr(requests.Session, "request", refuse)
     for v in ("APCA_API_BASE_URL", "ALPACA_BASE_URL", "ALPACA_API_BASE_URL", "QTP_ALPACA_BASE_URL", "ALPACA_PAPER",
-              "QTP_ALPACA_API_KEY", "QTP_ALPACA_SECRET_KEY", "ALPACA_API_KEY", "ALPACA_SECRET_KEY",
+              "QTP_ALPACA_API_KEY", "QTP_ALPACA_SECRET_KEY",
+              *(f"QTP_{a}_ALPACA_{b}_KEY" for a in ("DM", "IM", "SA") for b in ("API", "SECRET")),
+              "ALPACA_API_KEY", "ALPACA_SECRET_KEY",
               "PATTERN_ALPACA_API_KEY", "PATTERN_ALPACA_SECRET_KEY"):
         monkeypatch.delenv(v, raising=False)
 

@@ -337,11 +337,25 @@ def test_other_programs_keys_are_refused_for_trading(monkeypatch):
     monkeypatch.setenv("PATTERN_ALPACA_API_KEY", "PKA")
     monkeypatch.setenv("PATTERN_ALPACA_SECRET_KEY", "s")
     with pytest.raises(api.AlpacaError, match="no trading keys"):
-        api.TradingAPI.from_env()
-    monkeypatch.setenv("ALPACA_API_KEY", "PKA")
-    monkeypatch.setenv("ALPACA_SECRET_KEY", "s")
-    with pytest.raises(api.LiveTradingRefused):
-        api.TradingAPI.from_env()
+        api.TradingAPI.from_env("intraday_momentum")
+    monkeypatch.setenv("QTP_IM_ALPACA_API_KEY", "PKA")
+    monkeypatch.setenv("QTP_IM_ALPACA_SECRET_KEY", "s")
+    with pytest.raises(api.LiveTradingRefused, match="pattern"):
+        api.TradingAPI.from_env("intraday_momentum")
+
+
+def test_each_strategy_uses_only_its_own_keys(monkeypatch):
+    for a in ("QTP", "QTP_IM"):
+        monkeypatch.setenv(f"{a}_ALPACA_API_KEY", "PK" + a)
+        monkeypatch.setenv(f"{a}_ALPACA_SECRET_KEY", "s")
+    assert api.TradingAPI.from_env("intraday_momentum")._h["APCA-API-KEY-ID"] == "PKQTP_IM"
+    with pytest.raises(api.AlpacaError, match="QTP_DM_ALPACA_API_KEY"):     # no fallback to another account
+        api.TradingAPI.from_env("deep_momentum")
+    monkeypatch.setenv("QTP_DM_ALPACA_API_KEY", "PKQTP_IM")
+    monkeypatch.setenv("QTP_DM_ALPACA_SECRET_KEY", "s")
+    for s in ("deep_momentum", "intraday_momentum"):
+        with pytest.raises(api.LiveTradingRefused, match="same key"):
+            api.TradingAPI.from_env(s)
 
 
 def test_secrets_do_not_appear_in_repr_or_errors():

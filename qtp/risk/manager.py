@@ -50,20 +50,21 @@ def toward_zero(cur: float, tgt: float) -> float:
 class KillSwitch:
     """A file, so that it survives restarts and can be tripped by hand."""
 
-    def __init__(self, path: Path):
-        self.path = Path(path)
+    def __init__(self, path: Path, shared: Path | None = None):
+        """shared: a second file that stops every strategy. It is only read here."""
+        self.path, self.shared = Path(path), Path(shared) if shared else None
 
     @property
     def active(self) -> bool:
-        return self.path.exists()
+        return self.path.exists() or bool(self.shared and self.shared.exists())
 
     def trip(self, reason: str):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        if not self.active:
+        if not self.path.exists():
             self.path.write_text(json.dumps({"at": str(pd.Timestamp.now(tz="UTC")), "reason": reason}))
 
     def reason(self) -> str:
-        return self.path.read_text() if self.active else ""
+        return " ".join(p.read_text() for p in (self.path, self.shared) if p and p.exists())
 
     def reset(self):
         self.path.unlink(missing_ok=True)

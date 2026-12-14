@@ -16,6 +16,8 @@ periods:                   # common to all strategies
   development: ["2019-07-01", "2023-12-31"]   # variant selection allowed here
   final_test:  ["2024-01-01", "2026-12-11"]   # evaluated once, config frozen
 
+# Research weights for the combined result. When running, each strategy has its own
+# account (QTP_DM_*, QTP_IM_*, QTP_SA_* keys) and uses all of its capital.
 allocation: {deep_momentum: 0.333333, intraday_momentum: 0.333333, statistical_arbitrage: 0.333333}
 
 costs:                     # basis points of traded notional, one way
@@ -32,14 +34,14 @@ risk:
   portfolio_gross: 1.0     # of total allocated equity
   portfolio_net: 1.0
   position: {deep_momentum: 0.25, intraday_momentum: 1.0, statistical_arbitrage: 0.35}
-  max_order_notional: 100000
+  max_order_notional: 100000   # raised to twice the capital when running, as in backtests
   max_order_adv: 0.01      # fraction of 20-day average dollar volume
   max_spread_bps: 25
   max_quote_age_seconds: 30
   daily_loss: 0.03         # of allocated equity; halts new risk for the session
   drawdown: 0.20           # from peak; trips the persistent kill switch
   max_consecutive_order_failures: 5
-  capital_cap: 100000      # total virtual capital never exceeds this
+  capital_cap: 100000      # most capital a strategy starts with, per account
 
 deep_momentum:
   enabled: false
