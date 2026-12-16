@@ -13,6 +13,7 @@ $python = (Get-Command python).Source
 $plan = @(
     @{ Id = 'dm'; Name = 'QTP deep momentum';         At = '09:00' }   # trades at 9:35
     @{ Id = 'sa'; Name = 'QTP statistical arbitrage'; At = '09:00' }   # trades 10:01 to 15:31
+    @{ Id = 'orb'; Name = 'QTP opening range breakout'; At = '09:00' }  # trades 9:35 to 15:58
     @{ Id = 'im'; Name = 'QTP intraday momentum';     At = '15:00' }   # trades at 15:30, flat by 15:58
 )
 foreach ($p in $plan) {
@@ -21,7 +22,7 @@ foreach ($p in $plan) {
         "removed $($p.Name)"
         continue
     }
-    $arg = "run --mode $Mode --strategies $($p.Id) --sessions 1"
+    $arg = if ($p.Id -eq 'orb') { "orb --mode $Mode --sessions 1" } else { "run --mode $Mode --strategies $($p.Id) --sessions 1" }
     if ($Mode -eq 'paper') { $arg = "--config config\paper.yaml $arg --confirm `"SUBMIT PAPER ORDERS`"" }
     $first = (Get-Date).Date + [TimeSpan]$p.At
     if ($first -le (Get-Date)) { $first = $first.AddDays(1) }
@@ -33,4 +34,16 @@ foreach ($p in $plan) {
     Register-ScheduledTask -TaskName $p.Name -Action $action -Trigger $trigger -Settings $set -Force `
         -Description "AI-Trader, mode: $Mode" | Out-Null
     "$($p.Name): weekdays at $($p.At), $Mode"
+}
+# The archived monthly momentum strategy has its own task. Give it the same power settings,
+# so that it also starts on battery, from sleep, or late.
+$old = Get-ScheduledTask -TaskName 'Momentum_Acct2' -ErrorAction SilentlyContinue
+if ($old -and -not $Remove) {
+    $old.Settings.DisallowStartIfOnBatteries = $false
+    $old.Settings.StopIfGoingOnBatteries = $false
+    $old.Settings.WakeToRun = $true
+    $old.Settings.StartWhenAvailable = $true
+    $old.Settings.Priority = 4
+    Set-ScheduledTask -InputObject $old | Out-Null
+    'Momentum_Acct2: power settings updated'
 }

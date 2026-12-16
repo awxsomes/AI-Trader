@@ -1,5 +1,8 @@
 # Paper implementations: overnight returns and deep learning stat arb
 
+> **Retired on 2026-12-15:** the daily statistical arbitrage (`paper_trade.py`, `run_daily.py`). Nothing schedules it. The
+> opening range breakout in the main project took its place. `momentum_trade.py` is still in use.
+
 This project implements two finance papers on your daily S&P 500 stock data,
 backtests them, and lets you run the second one live on an Alpaca **paper**
 (simulated money) account.

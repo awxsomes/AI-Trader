@@ -12,6 +12,7 @@ Pipeline for one trading day (same logic as the backtest):
 """
 import os
 import sys
+import time
 import numpy as np
 import pandas as pd
 import torch
@@ -46,15 +47,39 @@ def to_alpaca_symbol(t: str) -> str:
     return t.replace("-", ".")
 
 
-def fetch_closes_yahoo(tickers, period="2y") -> pd.DataFrame:
-    """Date x Ticker panel of adjusted daily closes. During market hours the
-    last row is today's partial bar, i.e. the latest price."""
+RETRY_WAITS = (20, 45, 90)          # seconds before each repeat of a failed download
+ENOUGH = 0.97                       # share of tickers priced on the last day
+
+
+def _yahoo_closes(tickers, period, threads=True) -> pd.DataFrame:
     import yfinance as yf
     df = yf.download(tickers, period=period, interval="1d", auto_adjust=True,
-                     progress=False, threads=True, group_by="column")
-    close = df["Close"] if isinstance(df.columns, pd.MultiIndex) else df[["Close"]]
+                     progress=False, threads=threads, group_by="column")
+    if df is None or df.empty:
+        return pd.DataFrame()
+    close = df["Close"] if isinstance(df.columns, pd.MultiIndex) else df[["Close"]].set_axis([tickers[0]], axis=1)
     close.index = pd.to_datetime(close.index).tz_localize(None).normalize()
-    close = close.loc[:, close.notna().any()]
+    return close.loc[:, close.notna().any()]
+
+
+def fetch_closes_yahoo(tickers, period="2y", sleep=time.sleep) -> pd.DataFrame:
+    """Date x Ticker panel of adjusted daily closes. During market hours the
+    last row is today's partial bar, i.e. the latest price. Yahoo sometimes
+    refuses part of a large request, so missing tickers are asked for again.
+    Callers still have to check coverage: some may be missing at the end."""
+    tickers = list(tickers)
+    close = _yahoo_closes(tickers, period)
+    for wait in RETRY_WAITS:
+        have = set(close.columns[close.iloc[-1].notna()]) if len(close) else set()
+        missing = [t for t in tickers if t not in have]
+        if len(have) >= ENOUGH * len(tickers):
+            break
+        print(f"Yahoo returned {len(have)} of {len(tickers)} stocks; "
+              f"asking again for {len(missing)} in {wait} s")
+        sleep(wait)
+        again = _yahoo_closes(missing, period, threads=2)
+        if len(again):
+            close = again.combine_first(close)      # new prices win, gaps keep the old ones
     return close.sort_index()
 
 

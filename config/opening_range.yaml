@@ -1,0 +1,25 @@
+# Opening range breakout on stocks in play (Zarattini, Barbon, Aziz 2024, SSRN 4729284).
+# Kept apart from default.yaml: the other strategies' research freeze fingerprints that file.
+start: "2016-01-04"
+range_minutes: 5           # paper
+min_price: 5.0             # paper
+min_avg_volume: 1000000    # paper: shares a day, prior 14 sessions
+min_atr: 0.50              # paper: dollars, prior 14 sessions
+lookback: 14               # paper
+min_rel_volume: 1.0        # paper
+top: 20                    # paper
+stop_atr: 0.10             # paper
+risk_per_trade: 0.01       # paper: loss at the stop, fraction of equity
+max_leverage: 4.0          # paper; a regular Alpaca paper account allows less
+commission_per_share: 0.0035   # paper; Alpaca charges none
+paper_sample: ["2016-01-01", "2023-12-31"]
+after_paper: ["2024-01-01", "2026-12-11"]
+
+# live trading only
+live_feed: iex                 # the free plan has no real-time consolidated data
+live_leverage: 1.0             # all slots together never exceed the account's equity
+capital_cap: 100000
+bar_wait_seconds: 4            # let the last trades of the opening range arrive
+latest_entry_seconds: 120      # started later than this: no entries that day
+exit_minutes_before_close: 2
+max_drawdown: 0.20             # from the peak; trips this strategy's kill switch

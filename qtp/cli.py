@@ -49,7 +49,7 @@ def _strategies(cfg, sids, costs):
     return cfg, out
 
 
-SHORT = {v: k for k, v in ALIAS.items()}
+SHORT = {**{v: k for k, v in ALIAS.items()}, "opening_range": "orb"}
 
 
 def kill_path(cfg, sid=None, mode="paper"):
@@ -71,16 +71,16 @@ def cmd_status(cfg, a):
     """Read-only account, clock, asset, position and data checks."""
     from qtp.execution.alpaca_api import PAPER_URL, AlpacaError, DataAPI, LiveTradingRefused, TradingAPI
     from qtp.risk.manager import KillSwitch
-    for sid in (None, *STRATEGIES):
+    for sid in (None, *STRATEGIES, "opening_range"):
         ks = KillSwitch(kill_path(cfg, sid))
         if ks.active:
             print(f"kill switch ACTIVE for {sid or 'all strategies'}: {ks.reason()}")
-    if not any(kill_path(cfg, x).exists() for x in (None, *STRATEGIES)):
+    if not any(kill_path(cfg, x).exists() for x in (None, *STRATEGIES, "opening_range")):
         print("kill switches: off")
     print("enabled for paper:", [s for s in STRATEGIES if cfg[s]["enabled"]] or "none")
     print(f"trading accounts ({PAPER_URL}):")
     ids = {}
-    for sid in STRATEGIES:
+    for sid in (*STRATEGIES, "opening_range"):
         try:
             t = TradingAPI.from_env(sid)
             acc = t.account()
@@ -167,8 +167,10 @@ def cmd_run(cfg, a):
     if len(sids) > 1 and not a.replay:
         raise SystemExit("each strategy has its own account and runs in its own process; start them one at a time "
                          "(--strategies dm, im or sa) or use scripts/schedule.ps1")
-    for sid in sids:
-        _run_one(cfg, sid, a, costs, paper)
+    from qtp.execution.awake import keep_awake
+    with keep_awake():
+        for sid in sids:
+            _run_one(cfg, sid, a, costs, paper)
 
 
 def _run_one(cfg, sid, a, costs, paper):
@@ -217,17 +219,67 @@ def _run_one(cfg, sid, a, costs, paper):
     print("logs exported to", out)
 
 
+def _orb(cfg, paper: bool, data=True):
+    """Settings, session parts and clock of the opening range breakout."""
+    import yaml
+    from qtp.execution.alpaca_api import DataAPI, TradingAPI
+    from qtp.execution.runner import RealClock
+    from qtp.risk.manager import KillSwitch
+    from qtp.storage.db import Store
+    sid, mode, clock = "opening_range", "paper" if paper else "dry-run", RealClock()
+    c = yaml.safe_load((ROOT / "config" / "opening_range.yaml").read_text(encoding="utf-8"))
+    return dict(c=c, data=DataAPI.from_env(sid) if data else None, trading=TradingAPI.from_env(sid),
+                store=Store(var_dir(cfg, "state") / f"{mode.replace('-', '')}_orb.sqlite", clock),
+                kill=KillSwitch(kill_path(cfg, sid, mode), kill_path(cfg)), clock=clock, paper=paper)
+
+
+def cmd_orb(cfg, a):
+    """Opening range breakout on stocks in play: dry-run (default) or paper."""
+    from qtp.execution.awake import keep_awake
+    from qtp.strategies.opening_range.live import run
+    paper = a.mode == "paper"
+    if paper and a.confirm != CONFIRM:
+        raise SystemExit(f'paper mode needs: --confirm "{CONFIRM}"')
+    x = _orb(cfg, paper)
+    with keep_awake():
+        run(**x, sessions=a.sessions)
+    out = var_dir(cfg, "export", f"{'paper' if paper else 'dryrun'}_orb")
+    x["store"].export(out)
+    print("logs exported to", out)
+
+
+def _stop_orb(cfg, flatten):
+    from qtp.data.calendar import default_calendar
+    from qtp.strategies.opening_range.live import Session
+    if not (var_dir(cfg, "state") / "paper_orb.sqlite").exists():
+        print("opening_range: no paper ledger exists, so there is nothing to cancel")
+        return
+    x = Session(**_orb(cfg, True, data=False))
+    x.cancel_entries()
+    print("opening_range: unfilled entries cancelled; stop losses of open positions stay in force")
+    if flatten:
+        now = x.clock()
+        s = default_calendar().next_after(now)
+        if now < s.open:
+            raise RuntimeError("the market is closed; positions cannot be closed now")
+        print("opening_range: flat" if x.flatten(s, now + pd.Timedelta(minutes=1)) else "opening_range: NOT FLAT")
+
+
 def cmd_stop(cfg, a):
     """Emergency stop: block new risk, cancel platform orders, optionally flatten."""
     from qtp.risk.manager import KillSwitch
-    sids = _sids(a.strategies)
-    for p in [kill_path(cfg)] if a.strategies == "all" else [kill_path(cfg, s) for s in sids]:
+    names = [x.strip() for x in a.strategies.split(",")]
+    orb = a.strategies == "all" or "orb" in names
+    rest = ",".join(x for x in names if x != "orb")
+    sids = _sids(rest) if rest else []
+    for p in [kill_path(cfg)] if a.strategies == "all" else [
+            kill_path(cfg, s) for s in (*sids, *(["opening_range"] if orb else []))]:
         KillSwitch(p).trip("manual stop")               # first, and needs no network
-    print(f"kill switch ACTIVE for {', '.join(sids)}; no new risk will be taken")
+    print(f"kill switch ACTIVE for {', '.join([*sids, *(['opening_range'] if orb else [])])}; no new risk will be taken")
     failed = []
-    for sid in sids:                                    # one account failing must not stop the others
+    for sid in (*sids, *(["opening_range"] if orb else [])):    # one account failing must not stop the others
         try:
-            _stop_one(cfg, sid, a.flatten)
+            _stop_orb(cfg, a.flatten) if sid == "opening_range" else _stop_one(cfg, sid, a.flatten)
         except Exception as e:
             failed.append(sid)
             print(f"{sid}: FAILED ({type(e).__name__}: {e}); check this account by hand", file=sys.stderr)
@@ -265,7 +317,7 @@ def _stop_one(cfg, sid, flatten):
 
 def cmd_reset_kill(cfg, a):
     from qtp.risk.manager import KillSwitch
-    for sid in (None, *STRATEGIES):
+    for sid in (None, *STRATEGIES, "opening_range"):
         for mode in ("paper", "dry-run"):
             KillSwitch(kill_path(cfg, sid, mode)).reset()
     print("kill switches cleared")
@@ -301,8 +353,13 @@ def main(argv=None) -> int:
     q.add_argument("--replay-end", metavar="YYYY-MM-DD")
     q.add_argument("--confirm", default="")
     q.set_defaults(f=cmd_run)
+    q = sp.add_parser("orb", help=cmd_orb.__doc__)
+    q.add_argument("--mode", choices=["dry-run", "paper"], default="dry-run")
+    q.add_argument("--sessions", type=int, help="stop after this many sessions")
+    q.add_argument("--confirm", default="")
+    q.set_defaults(f=cmd_orb)
     q = sp.add_parser("stop", help=cmd_stop.__doc__)
-    q.add_argument("--strategies", default="all")
+    q.add_argument("--strategies", default="all", help="all, or a comma list of dm, im, sa, orb")
     q.add_argument("--flatten", action="store_true", help="also close platform-managed positions")
     q.set_defaults(f=cmd_stop)
     sp.add_parser("reset-kill", help="clear the kill switch").set_defaults(f=cmd_reset_kill)

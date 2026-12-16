@@ -7,7 +7,7 @@ order submission never blindly retried.
 
 Two separate roles:
   * TradingAPI  - account, positions, orders. Each strategy has its own account
-    and key pair (QTP_DM_*, QTP_IM_*, QTP_SA_*) and never falls back to another.
+    and key pair (QTP_DM_*, QTP_IM_*, QTP_SA_*, QTP_ORB_*) and never falls back to another.
   * DataAPI     - read-only market data. The strategy's own keys, else any other
     working pair, and as a last resort the PATTERN_ALPACA_* pair, which is never accepted for trading here because
     that account belongs to another program.
@@ -23,7 +23,8 @@ import requests
 PAPER_URL = "https://paper-api.alpaca.markets"
 DATA_URL = "https://data.alpaca.markets"
 STRATEGY_PAIRS = {s: (f"QTP_{a}_ALPACA_API_KEY", f"QTP_{a}_ALPACA_SECRET_KEY") for s, a in
-                  (("deep_momentum", "DM"), ("intraday_momentum", "IM"), ("statistical_arbitrage", "SA"))}
+                  (("deep_momentum", "DM"), ("intraday_momentum", "IM"), ("statistical_arbitrage", "SA"),
+                   ("opening_range", "ORB"))}
 DATA_PAIRS = [*STRATEGY_PAIRS.values(), ("QTP_ALPACA_API_KEY", "QTP_ALPACA_SECRET_KEY"),
               ("ALPACA_API_KEY", "ALPACA_SECRET_KEY"), ("PATTERN_ALPACA_API_KEY", "PATTERN_ALPACA_SECRET_KEY")]
 

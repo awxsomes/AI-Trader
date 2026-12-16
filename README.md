@@ -1,12 +1,16 @@
 # AI-Trader
 
-A research and paper-trading platform for three independent strategies on Alpaca:
+A research and paper-trading platform for independent strategies on Alpaca:
 
 | | Strategy | Trades |
 |---|---|---|
 | A | Deep momentum (`deep_momentum`, `dm`) | 40 ETFs, daily, held overnight |
 | B | Intraday momentum (`intraday_momentum`, `im`) | SPY, final half hour only |
 | C | Statistical arbitrage (`statistical_arbitrage`, `sa`) | 80 stocks hedged with ETFs, 15-minute bars |
+| D | Opening range breakout (`opening_range`, `orb`) | 20 US stocks with unusual opening volume, flat by the close |
+
+D follows Zarattini, Barbon and Aziz (2024), SSRN 4729284. It replaces the older daily statistical arbitrage (`statarb-daily`),
+which is retired. It has its own settings, `config/opening_range.yaml`, and its own runner, because its stop orders rest at the broker.
 
 - **Results:** [reports/REPORT.md](reports/REPORT.md)
 - **Methods, settings, deviations from the papers, limitations:** [docs/METHODOLOGY.md](docs/METHODOLOGY.md)
@@ -16,7 +20,7 @@ Only paper trading is supported. Live endpoints and live keys are refused. Every
 
 ## Findings so far
 
-Final test, January 2024 to 11 December 2026, after costs. None of the three is a proven source of profit.
+Final test, January 2024 to 11 December 2026, after costs. None of A, B and C is a proven source of profit.
 
 - **A** earned 1.0% a year with 0.7% volatility. Above cash that is 0.6% a year, with a Sharpe ratio of 0.88 and a 95% interval
   from −0.04 to 1.89. It holds only about 12% of its capital. The same network trained without costs scored −0.31.
@@ -32,8 +36,8 @@ Python 3.11, from the project folder:
 pip install -r requirements.txt
 ```
 
-Each strategy trades its own Alpaca paper account. Create three **new, empty** ones used by nothing else, copy `.env.example`
-to `.env`, and fill in the three key pairs. Then check the connections, which only reads:
+Each strategy trades its own Alpaca paper account. Create four **new, empty** ones used by nothing else, copy `.env.example`
+to `.env`, and fill in the four key pairs. Then check the connections, which only reads:
 
 ```powershell
 python -m qtp status
@@ -94,10 +98,18 @@ Follow the market in real time, for one session. Each strategy runs in its own w
 python -m qtp run --strategies im --sessions 1
 ```
 
+Strategy D has its own command:
+
+```powershell
+python -m qtp orb --sessions 1
+```
+
 ## Schedule it (Windows)
 
-Creates one weekday task per strategy, in dry-run. Deep momentum and statistical arbitrage start at 9:00 and intraday momentum
-at 15:00, Eastern time. The computer must be on, signed in and online:
+Creates one weekday task per strategy, in dry-run. Intraday momentum starts at 15:00, the others at
+9:00, Eastern time. The computer must be on, signed in (a locked screen is fine) and online. Keep it plugged in with the lid
+open: a closed lid puts it to sleep, and on battery Windows does not wake it. The script also lets the older `Momentum_Acct2`
+task start on battery or late:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\schedule.ps1
@@ -130,7 +142,8 @@ Strategy A needs a model trained for the current period. Add a date to `refits` 
 
 ## Emergency stop
 
-Blocks all new risk and cancels this platform's open orders in all three accounts. Add `--strategies im` to stop only one.
+Blocks all new risk and cancels this platform's open orders in all four accounts. Add `--strategies im` to stop only one.
+For D, stop losses of open positions stay in force.
 It never touches anything else in the accounts:
 
 ```powershell
