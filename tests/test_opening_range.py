@@ -84,3 +84,11 @@ def test_costs_reduce_returns():
     q = 0.5 * 0.01 / 1.0
     assert g.iloc[0] == pytest.approx(q) and g.iloc[1] == 0
     assert n.iloc[0] == pytest.approx(q * (1 - .02 - 201 * 5e-4))
+
+
+def test_trades_settle_the_order_of_entry_and_stop():
+    from qtp.strategies.opening_range.ticks import stopped_after_entry as f
+    assert f([10.2, 11, 11.3], 1, 11, .5) is False      # the low came first
+    assert f([10.8, 11, 10.4, 11.2], 1, 11, .5) is True
+    assert f([9.6, 9, 9.5], -1, 9, .4) is True
+    assert f([10], 1, 11, .5) is None

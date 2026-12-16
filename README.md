@@ -27,6 +27,9 @@ Final test, January 2024 to 11 December 2026, after costs. None of A, B and C is
 - **B** lost 0.5% a year. The relationship in the paper is absent, or slightly reversed, in SPY, QQQ and IWM since 2016.
 - **C** earned 1.1% a year before costs and lost 1.0% after them. It also cannot trade most of its signals on free real-time
   quotes.
+- **D** reproduces much of the paper before costs, but loses heavily once realistic fills are counted. Traded the way it runs
+  here, 2024 to 2026 gives +5% a year without costs and −31% with the median measured cost. See
+  [reports/opening_range.md](reports/opening_range.md).
 
 ## Install
 
